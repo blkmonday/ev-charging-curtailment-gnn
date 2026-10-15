@@ -1,0 +1,17 @@
+# Virtual environment
+.venv/
+
+# Data — the Palo Alto CSV is 85 MB; see README for where to download it
+data/*.csv
+data/*.zip
+
+# Generated output
+output/
+figures/
+
+# Python
+__pycache__/
+*.py[cod]
+
+# macOS
+.DS_Store
