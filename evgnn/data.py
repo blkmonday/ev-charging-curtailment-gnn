@@ -21,7 +21,7 @@ Run it:  python -m evgnn.data      (from the ev-gnn folder, with .venv activated
 
 import pandas as pd
 from .config import CONFIG, DATA_DIR
-from pathlib import Path
+
 
 
 def parse_hhmmss(series):
@@ -108,9 +108,7 @@ def build_sessions(raw):
   sessions["site"] = sessions["station_id"].str.replace(r"[\s#]*\d+$", "", regex=True)
   
   return sessions
-raw = load_raw()
-sessions = build_sessions(raw)
-print(sessions["site"].value_counts())
+
 
 def _keep(df, mask, label, drops):
   """Keep the rows where `mask` is True, recording how many were removed under `label`.
@@ -195,10 +193,15 @@ def filter_sessions(sessions, cfg=CONFIG):
 #
 # That guard is True only when the file is run directly, False when it's imported.
 # ---------------------------------------------------------------------------------
-sessions, drops = filter_sessions(sessions)
-print(f"{len(sessions):,} sessions retained")
-print(f"{sessions['station_id'].nunique()} stations across {sessions['site'].nunique()} sites")
-print(f"{sessions['start'].min().date()} to {sessions['start'].max().date()}")
-for label, n in drops.items():
-    print(f"{n:>8,} {label}")
+
+if __name__ == "__main__":
+    raw = load_raw
+    sessions = build_sessions(raw)
+    print(sessions["site"].value_counts())
+    sessions, drops = filter_sessions(sessions)
+    print(f"{len(sessions):,} sessions retained")
+    print(f"{sessions['station_id'].nunique()} stations across {sessions['site'].nunique()} sites")
+    print(f"{sessions['start'].min().date()} to {sessions['start'].max().date()}")
+    for label, n in drops.items():
+      print(f"{n:>8,} {label}")
 

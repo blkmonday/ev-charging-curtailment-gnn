@@ -26,6 +26,7 @@ OUT_DIR = PROJECT_ROOT / "output"       # metrics tables, saved config
 FIG_DIR = PROJECT_ROOT / "figures"      # figures for the paper
 
 CONFIG = {
+  
   # --- data scope (data.py) ---------------------------------------------------------
   # Every value below is a claim the paper has to defend. The comment is the defence.
 
@@ -54,4 +55,7 @@ CONFIG = {
   #   419 kW, which are recording errors. Together these drop 104 sessions.
   "power_min_kw": 0.2,
   "power_max_kw": 7.2,
+
+  # --- node definition (nodes.py) ---
+  "window": "1D",
 }
