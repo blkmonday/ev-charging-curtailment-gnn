@@ -14,6 +14,19 @@ def apply_curtailment(sess, station_ids, window, alpha):
   sess.loc[hit, "energy_kwh"] = sess.loc[hit, "energy_kwh"] * alpha
   sess.loc[hit, "avg_power_kw"] = (
     sess.loc[hit, "energy_kwh"] / sess.loc[hit, "charge_hours"]
-
-  )
+    )
+  
   return sess, int(hit.sum())
+  
+
+def inject(sess, episodes, cfg=CONFIG):
+  sess = sess.copy()
+  sess["window"] = sess["start"].dt.floor(cfg["window"])
+
+  for window, stations, alpha in episodes:
+    sess, n = apply_curtailment(sess, stations, window, alpha)
+
+  
+  return sess
+  
+
