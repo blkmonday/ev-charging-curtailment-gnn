@@ -77,7 +77,6 @@ ev-gnn/data/EVChargingStationUsage.csv
 Eight sites: BRYANT, CAMBRIDGE, HAMILTON, HIGH, MPL, RINCONADA LIB, TED THOMPSON,
 WEBSTER.
 
-## Decisions that belong in the write-up
 
 Both of these came out of looking at the data rather than from convention, so both need
 a sentence in the methods section.
@@ -116,5 +115,5 @@ is identical either way, but the drop table a reviewer reads is not.
 ## Dataset reconciliation
 
 The literature review cites "80,000 sessions / 33 stations". The station count matches
-exactly. The session count here is 184,582 — worth checking whether the 80,000 figure came
-from a narrower date range or a single port type before the paper quotes both.
+exactly.
+

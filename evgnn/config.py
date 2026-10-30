@@ -1,10 +1,5 @@
 """Every methodological choice for the project, in one place.
 
-CONFIG is the methods section in machine-readable form. The rule that makes this file
-worth maintaining: no other module hardcodes a threshold, a date, or a bound -- they all
-read from here. So the paper can quote this dict directly, and changing a parameter here
-changes it everywhere at once.
-
 Used by: data.py (and, as the project grows, nodes.py / attack.py / graph.py / models.py)
 """
 
@@ -12,7 +7,7 @@ import json
 from pathlib import Path
 import pandas as pd
 
-# One seed for every random choice in the pipeline. Attack injection (later) is random;
+# One seed for every random choice in the pipeline. Attack injection is random;
 # without a fixed seed the reported numbers drift between runs and nothing reproduces.
 SEED = 42
 
@@ -38,13 +33,13 @@ CONFIG = {
   # station's own baseline, a structural break in that baseline muddies the result.
   "date_end": "2019-12-31",
 
-  # 3 minutes. Below this, someone plugged in and walked away -- dividing energy by a
+  # 3 minutes. Below this, someone plugged in and walked away dividing energy by a
   # near-zero duration produces a nonsense kW. Drops 2,708 sessions.
   "min_charge_hours": .05,
 
   # A station needs history before it can have a "normal" to deviate from. On this
   # dataset the date filter already removes the only station group under this bar
-  # (SHERMAN, installed Dec 2020), so it currently drops 0 -- kept as a guard.
+  # (SHERMAN, installed Dec 2020), so it currently drops 0 kept as a guard.
   "min_sessions_per_station": 500,
 
   # Physical sanity bounds on derived power (energy_kwh / charge_hours).
@@ -58,4 +53,12 @@ CONFIG = {
 
   # --- node definition (nodes.py) ---
   "window": "1D",
+
+  # --- threat model(attacks.py) ---
+  "attack_window_fraction": 0.15,  #share of windows containing an attack
+  "curtail_alphas": [0.3, 0.5, 0.7], #how hard:severe, moderate, subtle
+  "coord_sizes": [1, 2 , 4, 8], #how many stations hit together
+  "coordinate_within_site": True, #prefer co-located stations
+
+
 }

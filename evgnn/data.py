@@ -15,8 +15,6 @@ Pipeline, in order:
     load_raw()        read the CSV, 6 of its 33 columns
     build_sessions()  derive avg_power_kw, clean station_id, derive site
     filter_sessions() drop unusable rows, counting what each filter removed
-
-Run it:  python -m evgnn.data      (from the ev-gnn folder, with .venv activated)
 """
 
 import pandas as pd
@@ -29,7 +27,7 @@ def parse_hhmmss(series):
 
   The CSV stores durations as text. They have to become numbers before anything can be
   divided by them. errors="coerce" turns anything unparseable into NaT instead of
-  raising, so one bad row can't kill the whole run -- it gets dropped later by name.
+  raising, so one bad row can't kill the whole run it gets dropped later by name.
 
   Handles values over 24 hours ('114:32:21' -> 114.539167); Total Duration really does
   contain multi-day values.
@@ -45,12 +43,12 @@ test = pd.Series(["1:54:03", "0:01:54", "114:32:21"])
 def load_raw():
   """Read the session CSV off disk. 259,415 rows x 6 columns.
 
-  Two arguments doing real work:
+  Two arguments doing contributing:
 
-  usecols  -- the file has 33 columns and is 85 MB. Naming the 6 we need makes pandas
+  usecols  - the file has 33 columns and is 85 MB. Naming the 6 needed to make pandas
               skip the rest entirely: much faster, much less memory. It also fails
-              loudly if a name is misspelled, which is a feature.
-  encoding -- "utf-8-sig" strips the byte-order mark this file starts with. Without it
+              loudly if a name is misspelled.
+  encoding - "utf-8-sig" strips the byte-order mark this file starts with. Without it
               the first column is named "﻿Station Name" and every lookup on
               "Station Name" raises a KeyError that looks impossible, because the name
               prints correctly.
@@ -74,11 +72,11 @@ def build_sessions(raw):
 
   Derives three things the raw file doesn't contain:
 
-  avg_power_kw -- energy / charging hours. THE signal. An attacker lowering the current
+  avg_power_kw - energy / charging hours. THE signal. An attacker lowering the current
                   limit shows up here and almost nowhere else: the station still logs a
                   session, still delivers energy, just slower.
 
-  station_id   -- one charger, normalised. The raw names come in three spellings:
+  station_id   - one charger, normalised. The raw names come in three spellings:
                       'PALO ALTO CA / BRYANT #1'    hash, no space
                       'PALO ALTO CA / BRYANT # 1'   hash, WITH space
                       'PALO ALTO CA / SHERMAN 1'    no hash at all
@@ -86,7 +84,7 @@ def build_sessions(raw):
                   un-normalised they become two nodes, each holding half the sessions,
                   so neither has a trustworthy baseline.
 
-  site         -- one physical address ('HAMILTON #1' -> 'HAMILTON'). Chargers at one
+  site         - one physical address ('HAMILTON #1' -> 'HAMILTON'). Chargers at one
                   address share a transformer and a management system, so one break-in
                   reaches all of them. This becomes the first edge type in the graph.
   """
@@ -111,10 +109,9 @@ def build_sessions(raw):
 
 
 def _keep(df, mask, label, drops):
-  """Keep the rows where `mask` is True, recording how many were removed under `label`.
+  """Keeps the rows where `mask` is True, recording how many were removed under `label`.
 
-  Filtering and counting in one place, so the count can't be forgotten. The paper has to
-  report how many rows each filter removed -- a reviewer will ask.
+  Filtering and counting in one place, so the count can't be forgotten.
 
   A mask is a column of True/False, one per row:
       sessions["charge_hours"] >= 0.05   ->   [True, False, True, ...]
@@ -141,10 +138,7 @@ def filter_sessions(sessions, cfg=CONFIG):
     -------
     184,582   sessions retained, 33 stations across 8 sites
 
-  NOTE ON ORDER: filter order changes the reported numbers even though the surviving
-  table is identical. SHERMAN's 39 sessions are all from Dec 2020, so the date filter
-  removes them before the session-count filter ever sees them -- which is why that one
-  reports 0 rather than 39. Worth one sentence in the methods section.
+
   """
   drops = {}
   
@@ -183,11 +177,7 @@ def filter_sessions(sessions, cfg=CONFIG):
   return sessions, drops
 
 # ---------------------------------------------------------------------------------
-# Running this module prints the dataset paragraph for the paper's methods section.
-#
-# TODO: these lines run on IMPORT as well as on `python -m evgnn.data`, which means the
-# next module (nodes.py) will trigger the whole 85 MB pipeline just by importing
-# load_raw. Fix by indenting everything below under:
+# Running this module prints the dataset paragraph.
 #
 #     if __name__ == "__main__":
 #
@@ -195,7 +185,7 @@ def filter_sessions(sessions, cfg=CONFIG):
 # ---------------------------------------------------------------------------------
 
 if __name__ == "__main__":
-    raw = load_raw
+    raw = load_raw()
     sessions = build_sessions(raw)
     print(sessions["site"].value_counts())
     sessions, drops = filter_sessions(sessions)

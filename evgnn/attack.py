@@ -28,5 +28,54 @@ def inject(sess, episodes, cfg=CONFIG):
 
   
   return sess
-  
 
+
+def plan_episodes(nodes, cfg=CONFIG, seed=SEED):
+  """decides which windows get attacked, by which stations, at what alpha"
+  returns a list of (window, [station_ids, alpha])
+  """
+  rng = np.random.default_rng(seed)
+
+
+  windows = sorted(nodes["window"].unique())
+  n_attacks = int(len(windows) * cfg["attack_window_fraction"])
+  chosen = rng.choice(windows, size=n_attacks, replace=False)
+
+  episodes = []
+  for window in chosen:
+      active = nodes[nodes["window"] == window]["station_id"].unique()
+
+
+      k = rng.choice(cfg[("coord_sizes")])    #<-how many stations
+      k = min(k,len(active))    #doesnt ask for more than exit
+
+      stations = rng.choice(active, size=k, replace=False)
+
+      alpha = rng.choice(cfg["curtail_alphas"])    #how hard the attack hits
+
+      episodes.append((window, list(stations), alpha))
+
+
+  return episodes
+
+def build_labeled_nodes(sess, episodes, cfg=CONFIG):
+
+    """Injects the episodes, re aggregate and label each nodes 0/1
+    
+    Returns nodes with 'label", 'coord+size', and 'alpha' columns
+      """
+    from .nodes import aggregate_windows
+
+    attacked = {}
+    for window, stations, alpha in episodes:
+       for station in stations:
+           attacked[(station, window)] = (len(stations), float(alpha))
+
+    nodes = aggregate_windows(inject(sess, episodes), cfg)
+
+    keys = list(zip(nodes["station_id"], nodes["window"]))
+    nodes["label"] = [1 if k in attacked else 0 for k in keys]
+    nodes["coord_size"] = [attacked.get(k, (0, 0.0))[0] for k in keys]
+    nodes["alpha"] = [attacked.get(k, (0, 0.0))[1] for k in keys]
+
+    return nodes
