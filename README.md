@@ -23,11 +23,12 @@ the argument for a graph neural network over per-station tabular models.
 |---|---|---|
 | `evgnn/config.py` | **done** | every parameter the paper has to defend, in one dict |
 | `evgnn/data.py` | **done** | 85 MB raw CSV → 184,582 clean sessions |
-| `evgnn/nodes.py` | next | sessions → one node per station per day |
-| `evgnn/attack.py` | planned | threat model: coordinated curtailment injection |
-| `evgnn/features.py` | planned | per-station baselines, ratio features |
-| `evgnn/graph.py` | planned | edges, time-ordered splits, PyG graphs |
-| `evgnn/models.py` | planned | LR / RF / XGB vs GCN / GraphSAGE |
+| `evgnn/nodes.py` | **done** | sessions → 37,038 nodes, one per station per day |
+| `evgnn/attack.py` | **done** | threat model: coordinated curtailment injection + labels |
+| `evgnn/features.py` | **done** | per-station baselines, ratio features |
+| `evgnn/models.py` | **baseline done** | time split + logistic regression; GNNs pending |
+| `evgnn/figures.py` | **done** | clean vs. curtailed power for one station |
+| `evgnn/graph.py` | next | edges, PyG `Data` objects |
 | `evgnn/sweep.py` | planned | recall vs. coordination size — the headline figure |
 
 ## Running it
@@ -104,6 +105,100 @@ round number.
 December 2020, so the date filter removes them before the session-count filter sees them
 — which is why `station under 500 sessions` reports 0 rather than 39. The surviving table
 is identical either way, but the drop table a reviewer reads is not.
+
+## Baseline result
+
+```bash
+python -m evgnn.models
+```
+
+Logistic regression on four per-station ratio features
+(`power_mean`, `power_std`, `energy_sum`, `n_sessions`, each divided by that station's
+own median over clean training windows). Time-ordered split: 70% train / 10% val / 20%
+test, split on **windows**, never rows.
+
+| split | n nodes | attacked | precision | recall | F1 | PR-AUC | base rate |
+|---|---|---|---|---|---|---|---|
+| train | 24,326 | 591 | — | — | — | — | 2.43% |
+| val | 4,230 | 96 | 0.193 | 0.927 | 0.320 | 0.784 | 2.27% |
+| test | 8,482 | 129 | 0.190 | 0.868 | 0.311 | 0.701 | 1.52% |
+
+PR-AUC 0.701 against a 1.52% base rate is roughly **46× chance**, so per-station
+curtailment is detectable without any graph. Two breakdowns matter more than the
+headline numbers.
+
+**Recall is flat in coordination size — the gap this project exists to fill.**
+
+| k (stations hit together) | n | recall |
+|---|---|---|
+| 1 | 9 | 0.889 |
+| 2 | 16 | 0.875 |
+| 4 | 32 | 0.781 |
+| 8 | 72 | 0.903 |
+
+Eight stations curtailed in lockstep are no more detectable than one. This is not a
+tuning failure: logistic regression is a weighted sum of *one node's* features, so
+coordination is absent from its input by construction. The same flatness appears
+upstream in the raw feature itself (`power_mean_ratio` is 0.48 / 0.50 / 0.51 / 0.47
+across k = 1/2/4/8), which confirms the information is missing from the features rather
+than being lost by the classifier. Recovering it requires edges.
+
+**Recall collapses on subtle attacks.**
+
+| alpha | n | recall |
+|---|---|---|
+| 0.3 | 60 | 1.000 |
+| 0.5 | 29 | 1.000 |
+| 0.7 | 40 | 0.575 |
+
+Curtailment to 70% of normal hides inside ordinary day-to-day variation.
+
+**Where the GNN has to win.** Recall is already 0.87, so there is little headroom on
+that axis. The usable weakness is **precision 0.190** — four false alarms per true
+detection, which no operator would tolerate. Neighbour context is exactly what
+separates "this station is slow" from "this station is slow *and so are its same-site
+neighbours*", so precision and PR-AUC are the comparison to report.
+
+Fitted coefficients show why the baseline is blunt:
+
+```
+power_mean_ratio     -3.124
+n_sessions_ratio     +0.329
+energy_sum_ratio     -0.166
+power_std_ratio      -0.118
+```
+
+One feature dominates by an order of magnitude. The model effectively learned a single
+threshold on "power below this station's normal" — high recall, poor precision, which is
+what a genuinely weak baseline should look like.
+
+### Methodology notes for the write-up
+
+- **Split on windows, not rows.** A random split would place two stations from the same
+  attack episode on opposite sides of the split, letting the model half-memorise the
+  episode instead of detecting it.
+- **Baselines come from training-period, label-0 windows only** (`features.clean_train_mask`).
+  Computing station medians over all data would leak both the test period and the attacks.
+- **`StandardScaler` is fitted on train and only applied to val/test**, and is returned
+  alongside the classifier so the two cannot be separated.
+- **`class_weight="balanced"`.** At a 2.4% positive rate, an unweighted model reaches
+  97.6% accuracy by predicting "clean" for everything.
+- **Missing ratios are filled with 1.0**, the neutral value, not 0. A station whose
+  baseline `power_std` median is 0 yields NaN (68 such rows in test); 1.0 means
+  "indistinguishable from this station's normal", whereas 0 would read as a total power
+  collapse and manufacture false attacks.
+- **One `evaluate()` for every model.** LR, RF, XGBoost, GCN and GraphSAGE are all scored
+  by the same function at the same threshold, so the only difference between the tabular
+  and graph results is the graph itself.
+- **Episodes are planned on the clean node table, before injection**, so which stations
+  get attacked is independent of the attack signal.
+- **Both a fixed-threshold score and PR-AUC are reported.** Precision/recall at 0.5 can
+  be moved by choosing a friendlier threshold; PR-AUC summarises the ranking across all
+  thresholds and is the defensible model-to-model comparison.
+
+**Limitation.** Only 9 test-set attacks have k=1, so per-k recall at the small end has
+wide error bars. The sweep in `sweep.py` should average over multiple seeds rather than
+report a single run.
 
 ## Known cleanup
 

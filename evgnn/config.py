@@ -61,5 +61,7 @@ CONFIG = {
   "coordinate_within_site": True, #prefer co-located stations
 
   # -- split --
-  "train_frac": 0.70
+  "train_frac": 0.70,
+
+  "val_frac": 0.10
 }
