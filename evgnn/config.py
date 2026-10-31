@@ -60,5 +60,6 @@ CONFIG = {
   "coord_sizes": [1, 2 , 4, 8], #how many stations hit together
   "coordinate_within_site": True, #prefer co-located stations
 
-
+  # -- split --
+  "train_frac": 0.70
 }
