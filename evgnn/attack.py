@@ -29,6 +29,21 @@ def inject(sess, episodes, cfg=CONFIG):
   
   return sess
 
+def pick_stations(active, k, site_of, rng, within_site=True):
+    """k stations for one episode, filling from one site first when within_site."""
+    if not within_site:
+        return list(rng.choice(active, size=k, replace=False))
+
+    anchor = rng.choice(active)
+    same = [s for s in active if site_of[s] == site_of[anchor]]
+    chosen = list(rng.choice(same, size=min(k, len(same)), replace=False))
+
+    if len(chosen) < k:
+        taken = set(chosen)
+        rest = [s for s in active if s not in taken]
+        chosen += list(rng.choice(rest, size=k - len(chosen), replace=False))
+
+    return chosen
 
 def plan_episodes(nodes, cfg=CONFIG, seed=SEED):
   """decides which windows get attacked, by which stations, at what alpha"
@@ -40,6 +55,7 @@ def plan_episodes(nodes, cfg=CONFIG, seed=SEED):
   windows = sorted(nodes["window"].unique())
   n_attacks = int(len(windows) * cfg["attack_window_fraction"])
   chosen = rng.choice(windows, size=n_attacks, replace=False)
+  site_of = dict(zip(nodes["station_id"], nodes["site"]))
 
   episodes = []
   for window in chosen:
@@ -49,7 +65,7 @@ def plan_episodes(nodes, cfg=CONFIG, seed=SEED):
       k = rng.choice(cfg[("coord_sizes")])    #<-how many stations
       k = min(k,len(active))    #doesnt ask for more than exit
 
-      stations = rng.choice(active, size=k, replace=False)
+      stations = pick_stations(active, k, site_of, rng, cfg["coordinate_within_site"])
 
       alpha = rng.choice(cfg["curtail_alphas"])    #how hard the attack hits
 

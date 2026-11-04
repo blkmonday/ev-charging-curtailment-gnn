@@ -17,6 +17,7 @@ def aggregate_windows(sess, cfg=CONFIG):
     charge_hours_sum=("charge_hours", "sum"),
     power_std=("avg_power_kw", "std"),
     power_mean=("avg_power_kw", "mean"),
+    site=("site","first")
 
     ).reset_index()
   nodes["power_std"] = nodes["power_std"].fillna(0.0)
