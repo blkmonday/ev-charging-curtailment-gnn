@@ -5,9 +5,12 @@
 data/*.csv
 data/*.zip
 
-# Generated output
-output/
-figures/
+# Generated output. The sweep table and the figures are paper artifacts, so they
+# are tracked; everything else here is reproducible from `python -m evgnn.sweep`.
+output/*
+!output/sweep.csv
+figures/*
+!figures/*.png
 
 # Python
 __pycache__/

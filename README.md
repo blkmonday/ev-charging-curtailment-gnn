@@ -29,7 +29,7 @@ the argument for a graph neural network over per-station tabular models.
 | `evgnn/graph.py` | **done** | same-site edges, PyG `Data` objects, time-ordered graph split |
 | `evgnn/models.py` | **done** | LR baseline + GCN + GraphSAGE, one shared `evaluate()` |
 | `evgnn/figures.py` | **done** | clean vs. curtailed power for one station |
-| `evgnn/sweep.py` | next | multi-seed averaging; recall-vs-k figure |
+| `evgnn/sweep.py` | **done** | 5-seed averaging over attacks and model init |
 
 ## Running it
 
@@ -112,52 +112,73 @@ is identical either way, but the drop table a reviewer reads is not.
 python -m evgnn.models
 ```
 
-Test period 2019-03-14 to 2019-12-30: 8,482 station-day nodes, 134 attacked,
-base rate 1.58%. Single seed (42), deterministic.
+Test period 2019-03-14 to 2019-12-30, roughly 8,500 station-day nodes with a base
+rate near 1.6%. **All figures are means over 5 seeds** (`python -m evgnn.sweep`);
+each seed redraws both the attack episodes and the model initialisation, so the
+spread covers both sources of randomness.
 
 | model | precision | recall | F1 | PR-AUC |
 |---|---|---|---|---|
-| LogisticRegression | 0.210 | 0.918 | 0.341 | 0.711 |
-| GCN | 0.306 | 0.716 | 0.429 | 0.632 |
-| **GraphSAGE** | **0.695** | 0.851 | **0.765** | **0.813** |
+| LogisticRegression | 0.195 | 0.894 ± 0.048 | 0.319 | 0.652 ± 0.045 |
+| GCN | 0.360 | 0.741 ± 0.061 | 0.480 | 0.646 ± 0.043 |
+| **GraphSAGE** | **0.540** | 0.870 ± 0.046 | **0.662** | **0.813 ± 0.031** |
 
-GraphSAGE raises precision **3.3×** over the tabular baseline (0.210 → 0.695) and
-lifts PR-AUC from 0.711 to 0.813. In operational terms the baseline raises roughly
-four false alarms per true detection; GraphSAGE raises about 0.44.
+**GraphSAGE matches the tabular baseline's recall while cutting false alarms by
+roughly two-thirds.** Precision 0.195 → 0.540 (2.8×), F1 0.319 → 0.662, PR-AUC
+0.652 → 0.813. The PR-AUC gap is about four standard deviations across five
+independent redraws, so it is not a seed effect. Operationally the baseline raises
+about four false alarms per true detection; GraphSAGE raises about 0.85.
 
-### Recall rises with coordination size — the central claim
+**GCN is indistinguishable from the tabular baseline** on PR-AUC (0.646 ± 0.043 vs
+0.652 ± 0.045). Message passing alone does not help; the aggregation rule decides
+whether it helps.
 
-| k (stations hit together) | n | LR | GCN | GraphSAGE |
-|---|---|---|---|---|
-| 1 | 6 | 1.000 | 0.167 | 0.667 |
-| 2 | 16 | 0.812 | 0.625 | 0.750 |
-| 4 | 48 | 0.854 | 0.792 | 0.833 |
-| 8 | 64 | 0.984 | 0.734 | 0.906 |
-
-GraphSAGE recall is **monotonically increasing in k** (0.667 → 0.750 → 0.833 → 0.906),
-while the tabular baseline is flat and non-monotonic. Coordination is information the
-graph can exploit and a per-station model cannot represent, which is the gap the
-literature review identified.
-
-### Aggregation rule and attack regime interact
-
-| alpha (severity) | n | LR | GCN | GraphSAGE |
-|---|---|---|---|---|
-| 0.3 | 51 | 1.000 | 0.725 | 0.980 |
-| 0.5 | 52 | 1.000 | 0.673 | 0.865 |
-| 0.7 | 31 | 0.645 | **0.774** | 0.613 |
-
-GCN is the weakest model overall yet the **best** at alpha = 0.7, the subtlest attacks.
-`GCNConv` computes a degree-normalized mean over a node and its neighbours, so in a
-six-station site clique a node's own evidence is roughly 1/6 of its representation.
-That destroys isolated cases — k=1 recall collapses to 0.167 — but helps when the
-per-station signal is too weak to stand alone. `SAGEConv` concatenates a node's own
-features with its neighbours' summary, preserving its own evidence at full strength.
-
-GCN and GraphSAGE differ by **one line** (the conv layer). Same depth, hidden size,
-optimizer, epochs, seed, loss weighting, scaler, features and split, all via one
-`fit_gcn(arch=...)`. The difference between PR-AUC 0.632 and 0.813 is attributable to
+GCN and GraphSAGE differ by **one line** — the conv layer. Same depth, hidden size,
+optimizer, epochs, seed, loss weighting, scaler, features and split, all through one
+`fit_gcn(arch=...)`. The difference between PR-AUC 0.646 and 0.813 is attributable to
 the aggregation rule alone.
+
+### Coordination size changes mean-aggregation, little else
+
+![recall vs coordination size](figures/recall_vs_k.png)
+
+| k (stations hit together) | LR | GCN | GraphSAGE |
+|---|---|---|---|
+| 1 | 0.983 ± 0.037 | 0.313 ± 0.292 | 0.805 ± 0.178 |
+| 2 | 0.866 ± 0.067 | 0.763 ± 0.167 | 0.860 ± 0.106 |
+| 4 | 0.895 ± 0.043 | 0.896 ± 0.089 | 0.899 ± 0.053 |
+| 8 | 0.897 ± 0.075 | 0.719 ± 0.088 | 0.874 ± 0.055 |
+
+**GCN recall climbs steeply with k** (0.313 → 0.763 → 0.896) and then falls at k=8.
+This is the dilution mechanism made visible. `GCNConv` computes a degree-normalized
+mean over a node and its neighbours, so in a six-charger site clique a node's own
+evidence is about 1/6 of its representation. At k=1 a lone curtailed station is
+averaged away by five healthy neighbours; by k=4 the whole clique is attacked and
+averaging reinforces the signal instead of erasing it. The k=8 drop is consistent with
+episodes of that size spilling across sites, since the largest site holds 6 chargers.
+
+**LR and GraphSAGE are flat in k.** `SAGEConv` concatenates a node's own features with
+its neighbours' summary rather than blending them, so the node's own evidence survives
+at full strength and its recall never depends much on how many neighbours are hit.
+
+An earlier single-seed run showed GraphSAGE recall rising monotonically in k
+(0.667 → 0.750 → 0.833 → 0.906), which looked like direct confirmation of the
+hypothesis. **Five seeds showed it was noise** — the k=1 standard deviation alone is
+±0.178. The surviving claim is narrower than the one the literature review motivates:
+GraphSAGE does not detect *more* coordinated attacks than a per-station model, it
+detects the same ones with far fewer false alarms.
+
+### Severity
+
+| alpha (severity) | LR | GCN | GraphSAGE |
+|---|---|---|---|
+| 0.30 | 1.000 ± 0.000 | 0.845 ± 0.085 | 0.994 ± 0.009 |
+| 0.50 | 0.997 ± 0.006 | 0.768 ± 0.100 | 0.910 ± 0.063 |
+| 0.70 | 0.643 ± 0.081 | 0.644 ± 0.167 | 0.703 ± 0.117 |
+
+All three models degrade together as curtailment grows subtler, and at alpha = 0.70
+they are within one standard deviation of each other. A single-seed run had suggested
+GCN was distinctly best in this regime (0.774); across seeds that advantage disappears.
 
 ### Graph construction
 
@@ -262,16 +283,31 @@ report a single run.
 
 ## Limitations
 
-- **Single seed.** Every number above comes from `seed=42`. `sweep.py` should average
-  over several seeds before any of this is reported as a measurement.
-- **k=1 has only 6 test positives**, so that row of the coordination table is noisy.
-  The direction (GCN collapses, GraphSAGE partly recovers) is robust; the exact values
-  are not.
+- **Five seeds is few.** Enough to kill the two single-seed artifacts documented above,
+  not enough for tight intervals on the per-k rows, where k=1 averages only ~9 test
+  positives per seed and carries a standard deviation of ±0.18 to ±0.29.
+- **Threshold-dependent numbers.** Precision, recall and F1 are all reported at a fixed
+  0.5 cutoff. PR-AUC is the threshold-free comparison and the one to trust.
 - **Correlation edges are not implemented.** Only same-site edges exist, so the results
   speak to coordination within a physical site, not to coordination an attacker chooses
   across unrelated addresses.
 - **Attacks are synthetic.** The threat model is grounded in measurements from this
   dataset, but no labelled real curtailment exists to validate against.
+- **One graph topology, one window size.** Daily windows and site cliques were fixed up
+  front and never varied, so neither has been shown to be the right choice.
+
+## Two single-seed results that did not survive
+
+Both were run at `seed=42`, both fit the hypothesis, and both evaporated under
+`python -m evgnn.sweep`. They are recorded here because the methodology is the point.
+
+| Claim at seed 42 | Across 5 seeds |
+|---|---|
+| GraphSAGE recall rises monotonically in k: 0.667 → 0.750 → 0.833 → 0.906 | flat, ±0.178 at k=1 |
+| GCN is distinctly best on subtle attacks (alpha=0.7: 0.774 vs LR 0.645) | 0.644 ± 0.167 vs LR 0.643 ± 0.081 |
+
+The precision and PR-AUC gains were tested the same way and did survive, which is why
+they are stated as results rather than observations.
 
 ## Known cleanup
 
