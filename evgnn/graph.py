@@ -23,7 +23,7 @@ def site_edges(nodes):
         stations = sorted(group["station_id"].unique())
         for a, b in combinations(stations, 2):
             pairs.add((a, b))
-    return pairs
+    return sorted(pairs)
 
 
 

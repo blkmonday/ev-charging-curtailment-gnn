@@ -142,8 +142,25 @@ class SAGE(torch.nn.Module):
         h = F.relu(self.conv2(h, edge_index))
         return self.out(h).squeeze(-1)   
             
+def compare_models(nodes, seed=SEED):
+    """train LR, GCN, and SAGE on one identical split.
+    
+    Returns a list of (label, y, coord_size, alpha, scores) for the test period.
+    """
+    rtr, _, rte = time_split(nodes)
+    gtr, _, gte = split_graphs(build_graphs(nodes, site_edges(nodes)))
 
+    def cat(attr):
+        return np.concatenate([getattr(g, attr).numpy() for g in gte])
+    
+    runs = [("LR", rte["label"].to_numpy(), rte["coord_size"].to_numpy(),
+            rte["alpha"].to_numpy(), score(fit_lr(rtr, seed), rte))]
 
+    for label, arch in [("GCN", GCN), ("SAGE", SAGE)]:
+        model = fit_gcn(gtr, arch=arch, seed=seed)
+        runs.append((label, cat("y"), cat("coord_size"), cat("alpha"),
+                     score_gcn(model, gte)))
+    return runs
 
 if __name__ == "__main__":
     from .data import load_raw, build_sessions, filter_sessions
@@ -152,22 +169,28 @@ if __name__ == "__main__":
     from .features import add_ratio_features
 
 
-    sessions, _= filter_sessions(build_sessions(load_raw()))
+    sessions, _ = filter_sessions(build_sessions(load_raw()))
     episodes = plan_episodes(aggregate_windows(sessions))
     nodes = add_ratio_features(build_labeled_nodes(sessions, episodes))
 
-    train, val, test = time_split(nodes)
-    model = fit_lr(train)
+    runs = compare_models(nodes)
 
-    for name, part in [("val", val), ("test", test)]:
-        m = evaluate(part["label"].to_numpy(),score(model, part), f"LR-{name}")
-        print(f"{m['model']:<9} P ={m['precision']:.3f} R={m['recall']:.3f} " 
-              f"F1={m['f1']:.3f} PR-AUC={m['pr_auc']:.3f} (base {m['base_rate']*100:.2f}%)")
+    print(f"\n{'model':<6} {'P':>7} {'R':>7} {'F1':>7} {'PR-AUC':>8}")
+    for label, y, _, _, s in runs:
+        m = evaluate(y, s, label)
+        print(f"{m['model']:<6} {m['precision']:>7.3f} {m['recall']:>7.3f} "
+              f"{m['f1']:>7.3f} {m['pr_auc']:>8.3f}")
 
-    att = test[test["label"] == 1].assign(pred=(score(model, test)[test["label"] == 1] >= 0.5))
     print("\nrecall by coordination size")
-    for k, g in att.groupby("coord_size"):
-      print(f"  k={int(k)} n={len(g):>3}  recall={g['pred'].mean():.3f}")
+    print(f"{'k':>4}" + "".join(f"{lab:>8}" for lab, *_ in runs))
+    for k in sorted(set(runs[0][2]) - {0}):
+        cells = [f"{(s[(y == 1) & (kk == k)] >= 0.5).mean():>8.3f}"
+                 for _, y, kk, _, s in runs]
+        print(f"{int(k):>4}" + "".join(cells))
+
     print("\nrecall by severity")
-    for a, g in att.groupby("alpha"):
-        print(f"  alpha{a}  n={len(g):>3} recall-{g['pred'].mean():.3f}")
+    print(f"{'alpha':>6}" + "".join(f"{lab:>8}" for lab, *_ in runs))
+    for a in sorted(set(runs[0][3]) - {0.0}):
+        cells = [f"{(s[(y == 1) & np.isclose(aa, a)] >= 0.5).mean():>8.3f}"
+                 for _, y, _, aa, s in runs]
+        print(f"{a:>6}" + "".join(cells))

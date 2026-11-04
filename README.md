@@ -26,10 +26,10 @@ the argument for a graph neural network over per-station tabular models.
 | `evgnn/nodes.py` | **done** | sessions → 37,038 nodes, one per station per day |
 | `evgnn/attack.py` | **done** | threat model: coordinated curtailment injection + labels |
 | `evgnn/features.py` | **done** | per-station baselines, ratio features |
-| `evgnn/models.py` | **baseline done** | time split + logistic regression; GNNs pending |
+| `evgnn/graph.py` | **done** | same-site edges, PyG `Data` objects, time-ordered graph split |
+| `evgnn/models.py` | **done** | LR baseline + GCN + GraphSAGE, one shared `evaluate()` |
 | `evgnn/figures.py` | **done** | clean vs. curtailed power for one station |
-| `evgnn/graph.py` | next | edges, PyG `Data` objects |
-| `evgnn/sweep.py` | planned | recall vs. coordination size — the headline figure |
+| `evgnn/sweep.py` | next | multi-seed averaging; recall-vs-k figure |
 
 ## Running it
 
@@ -106,71 +106,131 @@ December 2020, so the date filter removes them before the session-count filter s
 — which is why `station under 500 sessions` reports 0 rather than 39. The surviving table
 is identical either way, but the drop table a reviewer reads is not.
 
-## Baseline result
+## Headline result
 
 ```bash
 python -m evgnn.models
 ```
+
+Test period 2019-03-14 to 2019-12-30: 8,482 station-day nodes, 134 attacked,
+base rate 1.58%. Single seed (42), deterministic.
+
+| model | precision | recall | F1 | PR-AUC |
+|---|---|---|---|---|
+| LogisticRegression | 0.210 | 0.918 | 0.341 | 0.711 |
+| GCN | 0.306 | 0.716 | 0.429 | 0.632 |
+| **GraphSAGE** | **0.695** | 0.851 | **0.765** | **0.813** |
+
+GraphSAGE raises precision **3.3×** over the tabular baseline (0.210 → 0.695) and
+lifts PR-AUC from 0.711 to 0.813. In operational terms the baseline raises roughly
+four false alarms per true detection; GraphSAGE raises about 0.44.
+
+### Recall rises with coordination size — the central claim
+
+| k (stations hit together) | n | LR | GCN | GraphSAGE |
+|---|---|---|---|---|
+| 1 | 6 | 1.000 | 0.167 | 0.667 |
+| 2 | 16 | 0.812 | 0.625 | 0.750 |
+| 4 | 48 | 0.854 | 0.792 | 0.833 |
+| 8 | 64 | 0.984 | 0.734 | 0.906 |
+
+GraphSAGE recall is **monotonically increasing in k** (0.667 → 0.750 → 0.833 → 0.906),
+while the tabular baseline is flat and non-monotonic. Coordination is information the
+graph can exploit and a per-station model cannot represent, which is the gap the
+literature review identified.
+
+### Aggregation rule and attack regime interact
+
+| alpha (severity) | n | LR | GCN | GraphSAGE |
+|---|---|---|---|---|
+| 0.3 | 51 | 1.000 | 0.725 | 0.980 |
+| 0.5 | 52 | 1.000 | 0.673 | 0.865 |
+| 0.7 | 31 | 0.645 | **0.774** | 0.613 |
+
+GCN is the weakest model overall yet the **best** at alpha = 0.7, the subtlest attacks.
+`GCNConv` computes a degree-normalized mean over a node and its neighbours, so in a
+six-station site clique a node's own evidence is roughly 1/6 of its representation.
+That destroys isolated cases — k=1 recall collapses to 0.167 — but helps when the
+per-station signal is too weak to stand alone. `SAGEConv` concatenates a node's own
+features with its neighbours' summary, preserving its own evidence at full strength.
+
+GCN and GraphSAGE differ by **one line** (the conv layer). Same depth, hidden size,
+optimizer, epochs, seed, loss weighting, scaler, features and split, all via one
+`fit_gcn(arch=...)`. The difference between PR-AUC 0.632 and 0.813 is attributable to
+the aggregation rule alone.
+
+### Graph construction
+
+One graph per day: 1,460 graphs, 37,038 nodes total, 59 undirected station pairs.
+Median 25 nodes and 70 directed edges per graph; no graph is edgeless. Edges connect
+chargers at the same physical address, which share a transformer and a management
+system, so one break-in reaches all of them. Correlation edges were planned and then
+cut: after the threat-model fix below, same-site edges already cover 98-100% of
+coordinated episodes, so they would have filled a gap that no longer exists.
+
+### Reproducibility bugs found and fixed
+
+**`site_edges` returned a `set`.** Python randomizes string hashing per process, so the
+pairs came out in a different order on every run. The graph was identical, but the
+column order of `edge_index` changed, which changed floating-point accumulation order
+in the GNN aggregation and moved SAGE's PR-AUC between 0.806 and 0.875 at a fixed
+`torch.manual_seed(42)`. Fixed by returning `sorted(pairs)`. Verified by running
+`python -m evgnn.models` twice and diffing the output.
+
+**`coordinate_within_site` was declared in CONFIG and read by nothing.** Attacked
+stations were drawn uniformly from all 33, so only 10.9% of attacked pairs shared a
+site and just 10% of k=2 episodes had any site-connected pair. The edges and the threat
+model were therefore unrelated, and no architecture could have recovered coordination.
+`attack.pick_stations()` now picks an anchor station and fills from its site first:
+
+| | before | after |
+|---|---|---|
+| attacked pairs sharing a site | 10.9% | 33.4% |
+| k=2 episodes site-connected | 10% | 98% |
+| k=4 episodes site-connected | 57% | 98% |
+| k=8 episodes site-connected | 100% | 100% |
+
+The largest site has 6 chargers, so a k=8 episode cannot fit inside one site and must
+spill across sites. That is why the pair-level figure tops out at 33.4%, and why
+`pick_stations` keeps a cross-site fallback rather than silently shrinking k to 6.
+
+## Tabular baseline, in detail
 
 Logistic regression on four per-station ratio features
 (`power_mean`, `power_std`, `energy_sum`, `n_sessions`, each divided by that station's
 own median over clean training windows). Time-ordered split: 70% train / 10% val / 20%
 test, split on **windows**, never rows.
 
-| split | n nodes | attacked | precision | recall | F1 | PR-AUC | base rate |
-|---|---|---|---|---|---|---|---|
-| train | 24,326 | 591 | — | — | — | — | 2.43% |
-| val | 4,230 | 96 | 0.193 | 0.927 | 0.320 | 0.784 | 2.27% |
-| test | 8,482 | 129 | 0.190 | 0.868 | 0.311 | 0.701 | 1.52% |
+| split | windows | nodes | attacked | base rate | precision | recall | F1 | PR-AUC |
+|---|---|---|---|---|---|---|---|---|
+| train | 1,021 | 24,326 | 607 | 2.50% | — | — | — | — |
+| val | 147 | 4,230 | 72 | 1.70% | 0.143 | 0.819 | 0.244 | 0.631 |
+| test | 292 | 8,482 | 134 | 1.58% | 0.210 | 0.918 | 0.341 | 0.711 |
 
-PR-AUC 0.701 against a 1.52% base rate is roughly **46× chance**, so per-station
-curtailment is detectable without any graph. Two breakdowns matter more than the
-headline numbers.
+PR-AUC 0.711 against a 1.58% base rate is roughly **45× chance**, so per-station
+curtailment is detectable without any graph. The baseline's weakness is precision, not
+recall: 0.210 means about four false alarms per true detection, which no operator would
+tolerate. That is the number the graph has to move, and GraphSAGE moves it to 0.695.
 
-**Recall is flat in coordination size — the gap this project exists to fill.**
-
-| k (stations hit together) | n | recall |
-|---|---|---|
-| 1 | 9 | 0.889 |
-| 2 | 16 | 0.875 |
-| 4 | 32 | 0.781 |
-| 8 | 72 | 0.903 |
-
-Eight stations curtailed in lockstep are no more detectable than one. This is not a
-tuning failure: logistic regression is a weighted sum of *one node's* features, so
-coordination is absent from its input by construction. The same flatness appears
-upstream in the raw feature itself (`power_mean_ratio` is 0.48 / 0.50 / 0.51 / 0.47
-across k = 1/2/4/8), which confirms the information is missing from the features rather
-than being lost by the classifier. Recovering it requires edges.
-
-**Recall collapses on subtle attacks.**
-
-| alpha | n | recall |
-|---|---|---|
-| 0.3 | 60 | 1.000 |
-| 0.5 | 29 | 1.000 |
-| 0.7 | 40 | 0.575 |
-
-Curtailment to 70% of normal hides inside ordinary day-to-day variation.
-
-**Where the GNN has to win.** Recall is already 0.87, so there is little headroom on
-that axis. The usable weakness is **precision 0.190** — four false alarms per true
-detection, which no operator would tolerate. Neighbour context is exactly what
-separates "this station is slow" from "this station is slow *and so are its same-site
-neighbours*", so precision and PR-AUC are the comparison to report.
+The graph split was verified node-for-node against this tabular split — identical
+windows, nodes and attack counts in all three partitions — so the LR and GNN rows of
+the headline table are scored on exactly the same held-out days.
 
 Fitted coefficients show why the baseline is blunt:
 
 ```
-power_mean_ratio     -3.124
-n_sessions_ratio     +0.329
-energy_sum_ratio     -0.166
-power_std_ratio      -0.118
+power_mean_ratio     -3.278
+n_sessions_ratio     +0.404
+power_std_ratio      -0.195
+energy_sum_ratio     +0.076
 ```
 
 One feature dominates by an order of magnitude. The model effectively learned a single
 threshold on "power below this station's normal" — high recall, poor precision, which is
-what a genuinely weak baseline should look like.
+what a genuinely weak baseline should look like. The same blindness to coordination
+appears upstream in the raw feature itself: `power_mean_ratio` averages 0.48 / 0.50 /
+0.51 / 0.47 across k = 1/2/4/8, so the information is missing from the per-station
+features rather than being lost by the classifier. Recovering it requires edges.
 
 ### Methodology notes for the write-up
 
@@ -200,12 +260,27 @@ what a genuinely weak baseline should look like.
 wide error bars. The sweep in `sweep.py` should average over multiple seeds rather than
 report a single run.
 
+## Limitations
+
+- **Single seed.** Every number above comes from `seed=42`. `sweep.py` should average
+  over several seeds before any of this is reported as a measurement.
+- **k=1 has only 6 test positives**, so that row of the coordination table is noisy.
+  The direction (GCN collapses, GraphSAGE partly recovers) is robust; the exact values
+  are not.
+- **Correlation edges are not implemented.** Only same-site edges exist, so the results
+  speak to coordination within a physical site, not to coordination an attacker chooses
+  across unrelated addresses.
+- **Attacks are synthetic.** The threat model is grounded in measurements from this
+  dataset, but no labelled real curtailment exists to validate against.
+
 ## Known cleanup
 
-- `data.py` runs its demo block on **import**, not just on `python -m evgnn.data`. Guard
-  it with `if __name__ == "__main__":` before `nodes.py` imports from it.
+- `models.py` still defines a local `Xy`, now shadowing the import from `features.py`.
+  Same code, so harmless, but it should be deleted.
 - `test = pd.Series([...])` near the top of `data.py` is a leftover; safe to delete.
-- `from pathlib import Path` in `data.py` is unused.
+- `from pathlib import Path` in `data.py` is unused, as are `json` and `pd` in
+  `config.py`.
+- `graph.py`'s module docstring still describes `corr_edges`, which was cut.
 
 ## Dataset reconciliation
 
