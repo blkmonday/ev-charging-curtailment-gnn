@@ -1,11 +1,10 @@
 import numpy as np 
-import pandas as pd
 from sklearn.linear_model import LogisticRegression
 from sklearn.preprocessing import StandardScaler
 from sklearn.metrics import precision_recall_fscore_support, average_precision_score
 
 from .config import CONFIG, SEED
-from .features import RATIO_COLS, FEATURES, Xy
+from .features import Xy
 
 import torch
 import torch.nn.functional as F
@@ -27,14 +26,6 @@ def time_split(nodes, cfg=CONFIG):
     test = nodes[nodes["window"] >= windows[i_val]]
     return train, val, test
 
-#added to fix power_std median from being 0 so the division has something to divide by
-
-def Xy(part):
-    """Feature matrix and labels, NaN filled with neutral ratio."""
-    X = part[FEATURES].fillna(1.0).astype(float).to_numpy()
-    y = part["label"].to_numpy()
-    return X, y
-
 def fit_lr(train, seed=SEED):
     """Standardize, then logistic regression weight for the 2% positives"""
     X, y = Xy(train)
@@ -51,7 +42,7 @@ def score(model, part):
 
 
 def evaluate(y, scores, name, thresh=0.5):
-    """Precision / recall / F1 on one threshold, plush threshold free PR_AUC"""
+    """Precision / recall / F1 on one threshold, plus threshold-free PR-AUC"""
     pred = (scores >= thresh).astype(int)
     p, r, f1, _ = precision_recall_fscore_support(
         y, pred, average="binary", zero_division=0
@@ -130,7 +121,7 @@ def score_gcn(model_pair, graphs):
 
 
 class SAGE(torch.nn.Module):
-    """Same shape as GCN, but concat aggration instead of mean"""
+    """Same shape as GCN, but concat aggregation instead of mean"""
     def __init__(self, n_features, hidden=32):
         super().__init__()
         self.conv1 = SAGEConv(n_features, hidden)

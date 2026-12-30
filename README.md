@@ -34,9 +34,12 @@ the argument for a graph neural network over per-station tabular models.
 ## Running it
 
 ```bash
-cd ev-gnn
+cd ev-charging-curtailment-gnn
 source .venv/bin/activate
-python -m evgnn.data
+python -m evgnn.data      # clean the data and print the summary below
+python -m evgnn.models    # single run at seed 42
+python -m evgnn.sweep     # 5-seed results reported below
+python -m evgnn.figures   # redraw the figures
 ```
 
 Note the `-m` and the dot. `python evgnn/data.py` fails — the modules use relative
@@ -47,10 +50,12 @@ part of the `evgnn` package.
 
 ```bash
 uv venv --python 3.12 .venv
-uv pip install --python .venv/bin/python pandas numpy scikit-learn matplotlib
+uv pip install --python .venv/bin/python pandas numpy scikit-learn matplotlib "torch==2.9.1" "torch_geometric==2.8.1"
 ```
 
-Later modules will also need `torch`, `torch_geometric`, and `xgboost`.
+**Version note (Dec 2026):** the newest PyTorch at the time of writing (2.16.0) fails on import
+with PyTorch Geometric 2.8.1 (`module 'torch.jit' has no attribute 'script'`). The code runs
+with the versions pinned above.
 
 ### Data
 
@@ -58,10 +63,10 @@ The CSV is **not in this repo** (85 MB). Download *Electric Vehicle Charging Sta
 Usage (July 2011 – Dec 2020)* from the City of Palo Alto open data portal and place it at:
 
 ```
-ev-gnn/data/EVChargingStationUsage.csv
+data/EVChargingStationUsage.csv
 ```
 
-## Current output
+## Dataset after cleaning
 
 ```
 184,582 sessions retained
@@ -78,9 +83,7 @@ ev-gnn/data/EVChargingStationUsage.csv
 Eight sites: BRYANT, CAMBRIDGE, HAMILTON, HIGH, MPL, RINCONADA LIB, TED THOMPSON,
 WEBSTER.
 
-
-Both of these came out of looking at the data rather than from convention, so both need
-a sentence in the methods section.
+Two cleaning choices came from looking at the data rather than from convention.
 
 **Stopping at 2019, not 2020.** COVID collapsed commuter-lot demand partway through 2020,
 which shifts each station's idea of "normal". Detection measures power *relative to a
@@ -104,16 +107,16 @@ round number.
 **Filter order affects the reported numbers.** SHERMAN's 39 sessions are all from
 December 2020, so the date filter removes them before the session-count filter sees them
 — which is why `station under 500 sessions` reports 0 rather than 39. The surviving table
-is identical either way, but the drop table a reviewer reads is not.
+is identical either way, but the drop table is not.
 
 ## Headline result
 
 ```bash
-python -m evgnn.models
+python -m evgnn.sweep
 ```
 
-Test period 2019-03-14 to 2019-12-30, roughly 8,500 station-day nodes with a base
-rate near 1.6%. **All figures are means over 5 seeds** (`python -m evgnn.sweep`);
+Test period 2019-03-14 to 2019-12-30, roughly 8,500 station-day nodes with an
+average attack rate near 1.8%. **All figures are means over 5 seeds** (`python -m evgnn.sweep`);
 each seed redraws both the attack episodes and the model initialisation, so the
 spread covers both sources of randomness.
 
@@ -124,10 +127,10 @@ spread covers both sources of randomness.
 | **GraphSAGE** | **0.540** | 0.870 ± 0.046 | **0.662** | **0.813 ± 0.031** |
 
 **GraphSAGE matches the tabular baseline's recall while cutting false alarms by
-roughly two-thirds.** Precision 0.195 → 0.540 (2.8×), F1 0.319 → 0.662, PR-AUC
+nearly 80%** (564 to 119 per test period on average). Precision 0.195 → 0.540 (2.8×), F1 0.319 → 0.662, PR-AUC
 0.652 → 0.813. The PR-AUC gap is about four standard deviations across five
 independent redraws, so it is not a seed effect. Operationally the baseline raises
-about four false alarms per true detection; GraphSAGE raises about 0.85.
+about four false alarms per true detection; GraphSAGE raises about 0.9.
 
 **GCN is indistinguishable from the tabular baseline** on PR-AUC (0.646 ± 0.043 vs
 0.652 ± 0.045). Message passing alone does not help; the aggregation rule decides
@@ -217,6 +220,9 @@ spill across sites. That is why the pair-level figure tops out at 33.4%, and why
 
 ## Tabular baseline, in detail
 
+This section is a single run at seed 42, so its numbers differ slightly from the 5-seed
+means in the headline table.
+
 Logistic regression on four per-station ratio features
 (`power_mean`, `power_std`, `energy_sum`, `n_sessions`, each divided by that station's
 own median over clean training windows). Time-ordered split: 70% train / 10% val / 20%
@@ -231,7 +237,8 @@ test, split on **windows**, never rows.
 PR-AUC 0.711 against a 1.58% base rate is roughly **45× chance**, so per-station
 curtailment is detectable without any graph. The baseline's weakness is precision, not
 recall: 0.210 means about four false alarms per true detection, which no operator would
-tolerate. That is the number the graph has to move, and GraphSAGE moves it to 0.695.
+tolerate. That is the number the graph has to move, and GraphSAGE moves it to 0.695
+on this same seed (0.540 averaged over 5 seeds).
 
 The graph split was verified node-for-node against this tabular split — identical
 windows, nodes and attack counts in all three partitions — so the LR and GNN rows of
@@ -253,7 +260,7 @@ appears upstream in the raw feature itself: `power_mean_ratio` averages 0.48 / 0
 0.51 / 0.47 across k = 1/2/4/8, so the information is missing from the per-station
 features rather than being lost by the classifier. Recovering it requires edges.
 
-### Methodology notes for the write-up
+### Methodology notes
 
 - **Split on windows, not rows.** A random split would place two stations from the same
   attack episode on opposite sides of the split, letting the model half-memorise the
@@ -262,13 +269,13 @@ features rather than being lost by the classifier. Recovering it requires edges.
   Computing station medians over all data would leak both the test period and the attacks.
 - **`StandardScaler` is fitted on train and only applied to val/test**, and is returned
   alongside the classifier so the two cannot be separated.
-- **`class_weight="balanced"`.** At a 2.4% positive rate, an unweighted model reaches
-  97.6% accuracy by predicting "clean" for everything.
+- **`class_weight="balanced"`.** At the training set's 2.5% positive rate, an unweighted model reaches
+  97.5% accuracy by predicting "clean" for everything.
 - **Missing ratios are filled with 1.0**, the neutral value, not 0. A station whose
   baseline `power_std` median is 0 yields NaN (68 such rows in test); 1.0 means
   "indistinguishable from this station's normal", whereas 0 would read as a total power
   collapse and manufacture false attacks.
-- **One `evaluate()` for every model.** LR, RF, XGBoost, GCN and GraphSAGE are all scored
+- **One `evaluate()` for every model.** LR, GCN and GraphSAGE are all scored
   by the same function at the same threshold, so the only difference between the tabular
   and graph results is the graph itself.
 - **Episodes are planned on the clean node table, before injection**, so which stations
@@ -276,10 +283,6 @@ features rather than being lost by the classifier. Recovering it requires edges.
 - **Both a fixed-threshold score and PR-AUC are reported.** Precision/recall at 0.5 can
   be moved by choosing a friendlier threshold; PR-AUC summarises the ranking across all
   thresholds and is the defensible model-to-model comparison.
-
-**Limitation.** Only 9 test-set attacks have k=1, so per-k recall at the small end has
-wide error bars. The sweep in `sweep.py` should average over multiple seeds rather than
-report a single run.
 
 ## Limitations
 
@@ -308,18 +311,3 @@ Both were run at `seed=42`, both fit the hypothesis, and both evaporated under
 
 The precision and PR-AUC gains were tested the same way and did survive, which is why
 they are stated as results rather than observations.
-
-## Known cleanup
-
-- `models.py` still defines a local `Xy`, now shadowing the import from `features.py`.
-  Same code, so harmless, but it should be deleted.
-- `test = pd.Series([...])` near the top of `data.py` is a leftover; safe to delete.
-- `from pathlib import Path` in `data.py` is unused, as are `json` and `pd` in
-  `config.py`.
-- `graph.py`'s module docstring still describes `corr_edges`, which was cut.
-
-## Dataset reconciliation
-
-The literature review cites "80,000 sessions / 33 stations". The station count matches
-exactly.
-

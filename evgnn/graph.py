@@ -1,23 +1,21 @@
-"""Station day nodes -> graphs
-Two edge types:
-site_edges chargers at one address share a transformer and a management system
-corr_edges stations whose daily power tracks each in which catches coordination the atacjers chose 
+"""Station-day nodes -> one graph per day.
+
+site_edges: chargers at one address share a transformer and a management system,
+so they are connected. This is the only edge type.
 """
 
 
 from itertools import combinations
 
-import numpy as np
-import pandas as pd
 import torch
 from torch_geometric.data import Data
 
 
-from .config import CONFIG, SEED
-from .features import FEATURES, Xy
+from .config import CONFIG
+from .features import Xy
 
 def site_edges(nodes):
-    """Undirected station pairs that share a physical address """""
+    """Undirected station pairs that share a physical address"""
     pairs = set()
     for site, group in nodes.groupby("site"):
         stations = sorted(group["station_id"].unique())
@@ -28,7 +26,7 @@ def site_edges(nodes):
 
 
 def build_graphs(nodes, pairs):
-    """One graph per window, with site edges and corr edges"""
+    """One graph per window, with same-site edges"""
     graphs = []
     for window, group in nodes.groupby("window"):
         group = group.reset_index(drop=True)
@@ -52,7 +50,7 @@ def build_graphs(nodes, pairs):
     return graphs 
 
 def split_graphs(graphs, cfg=CONFIG):
-    """Same time ordered cuttoffs as models.time_split, applied to the graphs list"""
+    """Same time-ordered cutoffs as models.time_split, applied to the graphs list"""
     windows = sorted(g.window for g in graphs)
     w_train = windows[int(len(windows) * cfg["train_frac"])] 
     w_val = windows[int(len(windows) * (cfg["train_frac"] + cfg["val_frac"]))]

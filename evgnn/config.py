@@ -3,9 +3,7 @@
 Used by: data.py (and, as the project grows, nodes.py / attack.py / graph.py / models.py)
 """
 
-import json
 from pathlib import Path
-import pandas as pd
 
 # One seed for every random choice in the pipeline. Attack injection is random;
 # without a fixed seed the reported numbers drift between runs and nothing reproduces.

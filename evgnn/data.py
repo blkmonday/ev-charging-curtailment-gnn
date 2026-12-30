@@ -36,10 +36,6 @@ def parse_hhmmss(series):
 
   return td.dt.total_seconds() / 3600
 
-# Leftover from testing parse_hhmmss by hand. Safe to delete.
-test = pd.Series(["1:54:03", "0:01:54", "114:32:21"])
-
-
 def load_raw():
   """Read the session CSV off disk. 259,415 rows x 6 columns.
 

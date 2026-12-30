@@ -1,6 +1,7 @@
 """Average the model comparison over several seeds.
 
-Each seed redraws both the attack episodes and the model initialization, so th esopread across seeds covers both sources of randomness
+Each seed redraws both the attack episodes and the model initialization, so the spread
+across seeds covers both sources of randomness.
 """
 import numpy as np
 import pandas as pd
